@@ -1,0 +1,209 @@
+# TestApp
+
+A reusable starting point for ASP.NET Core APIs using Clean Architecture, CQRS, and explicit domain validation. Country and Person provide small, complete CRUD examples that can be adapted to a new domain.
+
+This repository is a development baseline, not a production deployment configuration.
+
+## Technologies and architecture
+
+- .NET 10 LTS and ASP.NET Core Web API
+- CQRS with MediatR 13
+- Entity Framework Core 10.0.15, Npgsql EF Core provider and driver 10.0.4, and PostgreSQL 18
+- Repository and Unit of Work patterns
+- Result Pattern for expected failures and domain validation
+- ASP.NET Core exception handling and ProblemDetails for unexpected request failures
+- Swagger/OpenAPI and xUnit v3 (`xunit.v3.mtp-v2` 4.0.3) with Microsoft Testing Platform (MTP) 2.5.3
+
+Project dependencies:
+
+```text
+Domain                 -> no project dependencies
+Application            -> Domain
+Persistence            -> Domain
+WebApi                 -> Application, Persistence
+Domain.UnitTests       -> Domain
+Application.UnitTests  -> Application
+```
+
+Application uses repository contracts rather than EF Core directly. WebApi composes the application and persistence services. Controllers send commands and queries through MediatR; handlers coordinate domain operations, repositories, and Unit of Work.
+
+## Solution structure
+
+```text
+TestApp.sln
+Domain/                 Entities, domain errors, repository contracts, Result types
+Application/            Commands, queries, handlers, and response DTOs
+Persistence/            DbContext, EF configurations, repositories, and migrations
+WebApi/                 Controllers, request contracts, exception handling, Dockerfile
+Domain.UnitTests/       Country and Person creation/update tests
+Application.UnitTests/  Delete handler tests using test doubles
+.github/workflows/      Restore, build, and test automation
+docker-compose.yml      Local API and PostgreSQL services
+.env.example            Environment variable template without credentials
+```
+
+## Requirements
+
+- Docker Engine with Docker Compose v2, or Docker Desktop using Linux containers
+- Available local ports 8080 (API) and 5432 (PostgreSQL)
+- .NET SDK 10.0.404 or a newer patch in the 10.0.4xx feature band, as specified in global.json
+- Visual Studio 2026 with support for that SDK feature band, or an editor with the .NET CLI
+
+The solution targets .NET 10 LTS. global.json permits SDK patch updates within the selected feature band and excludes preview versions. Docker uses pinned SDK and ASP.NET runtime images; review and update these versions together when servicing the application. See the [official .NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy).
+
+## Configure local secrets
+
+Copy the example file from the repository root:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+On Linux or macOS:
+
+```sh
+cp .env.example .env
+```
+
+Edit the new local file:
+
+```dotenv
+POSTGRES_DB=TestAppDb
+POSTGRES_USER=testapp
+POSTGRES_PASSWORD='<YOUR_STRONG_LOCAL_PASSWORD>'
+```
+
+Replace the password placeholder with a new strong local password. Preserve dotenv quoting.
+
+Dotenv quoting and connection-string escaping are separate concerns. Compose inserts the password directly into the connection string; quoting it in `.env` does not escape connection-string delimiters such as semicolons or quotes. For this local configuration, use a long, randomly generated password containing letters and digits. If using passwords with connection-string delimiters in another deployment, construct the connection string with `NpgsqlConnectionStringBuilder` or apply Npgsql's connection-string quoting rules, and store it securely. Never change the actual password by adding connection-string escape characters to `POSTGRES_PASSWORD`.
+
+Compose constructs the API connection string as `Host=db;Port=5432;Database=...;Username=...;Password=...` and supplies it through `ConnectionStrings__Database`. Inside Compose, `db` is the PostgreSQL service hostname. The local database user is created by the official image during first initialization; changing `.env` later does not change an already initialized database user's password.
+
+The official PostgreSQL image creates `POSTGRES_USER` as an administrative superuser during initialization. This is convenient for disposable local development but is not an appropriate production API identity. Use a dedicated runtime account with only the required data permissions in production, and a separate account for reviewed schema migrations.
+
+Never commit `.env`, credentials, private keys, or real connection strings. `.env.example` is intentionally available to Git. Avoid sharing resolved Compose configuration or container environment output because it can contain secrets.
+
+For running WebApi directly on the host, configure `ConnectionStrings:Database` with User Secrets using `Host=127.0.0.1;Port=5432;Database=TestAppDb;Username=<USER>;Password=<PASSWORD>`. The application does not load `.env` by itself. Projects derived from this repository should use a distinct `UserSecretsId` to avoid sharing the same local secret store.
+
+## Run with Docker Compose
+
+From the repository root:
+
+```sh
+docker compose up --build -d
+docker compose ps
+docker compose logs api
+```
+
+The API waits for PostgreSQL's `pg_isready` healthcheck. Compose starts the API in Development, where EF Core migrations run automatically before the API begins serving requests. With a fresh volume, the PostgreSQL 18 image initializes `TestAppDb` and the API applies its PostgreSQL `InitialCreate` migration.
+
+Open [Swagger UI](http://localhost:8080/swagger/index.html). Swagger is enabled only in Development.
+
+Published API and PostgreSQL ports bind to `127.0.0.1` only. The API runs as the non-root user provided by the official .NET image (`APP_UID`). PostgreSQL 18 stores data in `PGDATA=/var/lib/postgresql/18/docker`; the named volume mounts `/var/lib/postgresql`, as required by the official image's versioned data layout.
+
+Compose uses `ASPNETCORE_HTTP_PORTS=8080` and explicitly sets `Development__DisableHttpsRedirection=true` for its HTTP-only local environment. HTTPS redirection remains enabled by default and cannot be disabled through this option outside Development. Visual Studio's HTTPS profiles remain unchanged. A production reverse proxy such as Nginx must terminate TLS and forward the original scheme through trusted forwarded headers; configure this for your deployment before exposing the API.
+
+Stop and remove the containers while retaining database data:
+
+```sh
+docker compose down
+```
+
+## API endpoints
+
+| Method | Route | Successful response |
+| --- | --- | --- |
+| POST | `/api/countries` | 201 Created, CountryResponse and Location header |
+| GET | `/api/countries/{id}` | 200 OK, CountryResponse |
+| PUT | `/api/countries/{id}` | 200 OK, updated CountryResponse |
+| DELETE | `/api/countries/{id}` | 204 No Content |
+| POST | `/api/persons` | 201 Created, PersonResponse and Location header |
+| GET | `/api/persons/{id}` | 200 OK, PersonResponse |
+| PUT | `/api/persons/{id}` | 200 OK, updated PersonResponse |
+| DELETE | `/api/persons/{id}` | 204 No Content |
+
+Country POST and PUT body:
+
+```json
+{
+  "name": "Chile"
+}
+```
+
+Person POST and PUT body:
+
+```json
+{
+  "name": "Francisco",
+  "lastName": "Bustos",
+  "countryId": "11111111-1111-1111-1111-111111111111"
+}
+```
+
+Replace the example countryId with the ID of an existing country. PUT obtains the entity ID from the route and replaces the editable fields. IDs and a person's creation date are preserved.
+
+CountryResponse contains `id` and `name`. PersonResponse contains `id`, `name`, `lastName`, `countryId`, `recordDate`, and `countryName`.
+
+`recordDate` is created and stored as UTC using PostgreSQL `timestamp with time zone`, and is returned with the `Z` suffix. Updates preserve the creation timestamp.
+
+PostgreSQL stores timestamps with microsecond precision, while .NET `DateTime` has 100-nanosecond ticks. The POST response uses the in-memory creation value and can contain fractional precision that is truncated when persisted. A subsequent GET or PUT may therefore differ from POST by less than one microsecond. Compare these values at PostgreSQL's precision; updates preserve the persisted creation timestamp and its UTC interpretation.
+
+Validation failures return 400 with specific error codes. Missing entities or a missing requested country return 404. Deleting a country with associated persons returns 409 when detected by the pre-deletion check. Person deletion does not delete its country. There are no collection/list endpoints.
+
+## Build and test
+
+```sh
+dotnet restore TestApp.sln
+dotnet build TestApp.sln
+dotnet test --solution TestApp.sln
+```
+
+Unit tests run without Docker, PostgreSQL, or local secrets. Domain tests cover creation, normalization, validation, and state preservation during updates. Application tests cover deletion success, missing entities, related-person conflicts, cancellation-token forwarding, and propagation of persistence exceptions.
+
+These are unit tests, not HTTP or PostgreSQL integration tests. GitHub Actions runs restore, Release build, and tests on pushes and pull requests using the .NET 10 SDK specified in global.json.
+
+Both test projects are executable xUnit v3 projects using `xunit.v3.mtp-v2` version 4.0.3. The package version is separate from the xUnit v3 product name. global.json selects the native Microsoft Testing Platform runner in .NET 10; VSTest adapters and Microsoft.NET.Test.Sdk are not required.
+
+Both projects explicitly reference `Microsoft.Testing.Platform`, `Microsoft.Testing.Platform.MSBuild`, `Microsoft.Testing.Extensions.Telemetry`, and `Microsoft.Testing.Extensions.TrxReport.Abstractions` at 2.5.3. These references replace the legacy 2.5.2 versions otherwise selected by the current xUnit dependency graph, while keeping the MTP 2 runner. They can be removed when an adopted xUnit version requires MTP 2.5.3 or newer, after verifying the resolved versions and tests.
+
+To match the CI validation locally:
+
+```sh
+dotnet restore TestApp.sln
+dotnet build TestApp.sln --configuration Release --no-restore
+dotnet test --solution TestApp.sln --configuration Release --no-build
+```
+
+The expected suite contains 31 Domain cases and 7 Application cases. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+
+EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
+
+After an intentional model change, create a migration with a new descriptive name, for example:
+
+```sh
+dotnet ef migrations add DescribeModelChange --project Persistence --startup-project WebApi
+```
+
+Review generated migrations before deploying; do not use automatic startup migrations in production.
+
+To connect with DBeaver or pgAdmin, use host `127.0.0.1`, port `5432`, and the database/user/password from your local `.env`. Never share the resolved Compose configuration or credentials.
+
+## PostgreSQL persistence
+
+The named volume `postgres_data` is mounted at `/var/lib/postgresql`, the correct persistent mount point for the official PostgreSQL 18 image. Compose prefixes its actual name with the project name. Data survives container recreation and ordinary `docker compose down`.
+
+**Destructive operation:** `docker compose down -v` deletes the Compose-managed volume and its database data. Use it only when intentionally resetting disposable development data. A volume is not a backup.
+
+Changing the Compose project name can select a different volume. Changing the password in `.env` does not update the password in an already initialized PostgreSQL volume; keep the database role and API configuration synchronized.
+
+## Security and production limitations
+
+- Endpoints are currently unauthenticated. `UseAuthorization()` alone does not protect them. Add authentication and authorization policies before exposing sensitive functionality.
+- Compose is for local development, publishes PostgreSQL on `127.0.0.1:5432`, runs Development, and serves the API over HTTP on `127.0.0.1:8080`. Other local processes can still access these ports.
+- Use managed secrets, appropriate network restrictions, and trusted TLS certificates in production.
+- Automatic migrations run only in Development, but deploying the current Compose file unchanged keeps that environment enabled. Production should apply reviewed migrations through an explicit deployment step. Migration failures prevent startup and are outside the HTTP exception handler.
+- Unexpected request exceptions return generic 500 ProblemDetails with a traceId. Full exceptions are logged internally; restrict access to logs and never commit them.
+- PostgreSQL prevents deleting referenced countries. A concurrent person creation between the application check and deletion can still cause a database exception and a 500 response. Concurrency handling requires additional work.
+- Review dependency security advisories and image updates before deployment. The API uses the official image's non-root user; this does not replace application authentication or database permissions.
+- MediatR remains pinned to 13.0.0. Its license warning is intentionally retained; no placeholder license key is configured. TestApp is primarily intended for personal projects, learning, and portfolio use. The repository's MIT license covers its own code and does not relicense dependencies or automatically grant rights to every template consumer.
+- MediatR 13 offers an RPL-1.5 route and an alternative commercial license, including a Community option for eligible users. Review the [version-specific license](https://github.com/LuckyPennySoftware/MediatR/blob/v13.0.0/LICENSE.md), the [official Community eligibility and registration page](https://mediatr.io/), and the [licensing FAQ](https://luckypennysoftware.com/faq). Personal use, commercial deployment, and redistribution must be evaluated under the applicable terms. Public GitHub availability alone does not satisfy all licensing obligations. Check current Community eligibility when needed; never commit license keys.
