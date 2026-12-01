@@ -1,6 +1,10 @@
-# TestApp
+# ApiBase
+
+[![CI](https://github.com/Francisco1240/ApiBase/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Francisco1240/ApiBase/actions/workflows/ci.yml)
 
 A reusable starting point for ASP.NET Core APIs using Clean Architecture, CQRS, and explicit domain validation. Country and Person provide small, complete CRUD examples that can be adapted to a new domain.
+
+ApiBase is the GitHub repository name. The solution retains its internal name, `TestApp` (`TestApp.sln`); existing project names, namespaces, container names, and database names remain unchanged. Run the commands below using those internal names.
 
 This repository is a development baseline, not a production deployment configuration.
 
