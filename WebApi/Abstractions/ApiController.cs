@@ -1,5 +1,5 @@
 ﻿using Domain.Shared;
-using MediatR;
+using Mediator;
 using Microsoft.AspNetCore.Mvc;
 
 namespace WebApi.Abstractions

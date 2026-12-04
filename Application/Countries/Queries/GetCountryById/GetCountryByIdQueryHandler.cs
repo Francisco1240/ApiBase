@@ -12,7 +12,7 @@ internal sealed class GetCountryByIdQueryHandler : IQueryHandler<GetCountryByIdQ
     public GetCountryByIdQueryHandler(IRepository<Country> repository) =>
         _repository = repository;
 
-    public async Task<Result<CountryResponse>> Handle(GetCountryByIdQuery request, CancellationToken cancellationToken)
+    public async ValueTask<Result<CountryResponse>> Handle(GetCountryByIdQuery request, CancellationToken cancellationToken)
     {
         Country? country = await _repository.GetByIdAsync(request.Id, cancellationToken);
 

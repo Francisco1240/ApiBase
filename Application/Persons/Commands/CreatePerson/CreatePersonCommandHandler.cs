@@ -21,7 +21,7 @@ namespace Application.Persons.Commands.CreatePerson
             _unitOfWork = unitOfWork;
         }
 
-        public async Task<Result<PersonResponse>> Handle(CreatePersonCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result<PersonResponse>> Handle(CreatePersonCommand request, CancellationToken cancellationToken)
         {
             var country = await _countryRepository.GetByIdAsync(request.CountryId, cancellationToken);
 

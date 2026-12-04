@@ -5,7 +5,7 @@ using Domain.Shared;
 using Application.Persons.Commands.DeletePerson;
 using Application.Persons.Commands.UpdatePerson;
 using WebApi.Contracts.Persons;
-using MediatR;
+using Mediator;
 using Microsoft.AspNetCore.Mvc;
 using WebApi.Abstractions;
 

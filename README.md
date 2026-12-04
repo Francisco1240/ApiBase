@@ -11,7 +11,7 @@ This repository is a development baseline, not a production deployment configura
 ## Technologies and architecture
 
 - .NET 10 LTS and ASP.NET Core Web API
-- CQRS with MediatR 13
+- CQRS with Mediator 3.0.2 (Martin Othamar)
 - Entity Framework Core 10.0.15, Npgsql EF Core provider and driver 10.0.4, and PostgreSQL 18
 - Repository and Unit of Work patterns
 - Result Pattern for expected failures and domain validation
@@ -29,7 +29,9 @@ Domain.UnitTests       -> Domain
 Application.UnitTests  -> Application
 ```
 
-Application uses repository contracts rather than EF Core directly. WebApi composes the application and persistence services. Controllers send commands and queries through MediatR; handlers coordinate domain operations, repositories, and Unit of Work.
+Application uses repository contracts rather than EF Core directly. WebApi composes the application and persistence services. Controllers send commands and queries through Mediator; handlers coordinate domain operations, repositories, and Unit of Work.
+
+Mediator.Abstractions and Mediator.SourceGenerator are pinned to 3.0.2 in Application. The generator is a private build dependency and generates internal types in the same assembly as the internal handlers. AddApplication configures Scoped lifetimes for the mediator and handlers to match persistence services. Handler methods return ValueTask while repository and Unit of Work contracts retain Task. Consume each ValueTask once.
 
 ## Solution structure
 
@@ -164,7 +166,7 @@ dotnet test --solution TestApp.sln
 
 Unit tests run without Docker, PostgreSQL, or local secrets. Domain tests cover creation, normalization, validation, and state preservation during updates. Application tests cover deletion success, missing entities, related-person conflicts, cancellation-token forwarding, and propagation of persistence exceptions.
 
-These are unit tests, not HTTP or PostgreSQL integration tests. GitHub Actions runs restore, Release build, and tests on pushes and pull requests using the .NET 10 SDK specified in global.json.
+Composition tests exercise each of the eight handlers independently through ISender, discover Application handlers dynamically to validate scoped registration and resolution, and verify validation results and exception propagation. A coordinated pending-save test verifies cancellation without fixed delays. The original 38 tests remain, with eleven additional composition tests (49 total). These are unit tests, not HTTP or PostgreSQL integration tests. GitHub Actions runs restore, Release build, and tests on pushes and pull requests using the .NET 10 SDK specified in global.json.
 
 Both test projects are executable xUnit v3 projects using `xunit.v3.mtp-v2` version 4.0.3. The package version is separate from the xUnit v3 product name. global.json selects the native Microsoft Testing Platform runner in .NET 10; VSTest adapters and Microsoft.NET.Test.Sdk are not required.
 
@@ -178,7 +180,7 @@ dotnet build TestApp.sln --configuration Release --no-restore
 dotnet test --solution TestApp.sln --configuration Release --no-build
 ```
 
-The expected suite contains 31 Domain cases and 7 Application cases. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+The expected suite contains 31 Domain cases and 18 Application cases. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
 
 EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
 
@@ -209,5 +211,5 @@ Changing the Compose project name can select a different volume. Changing the pa
 - Unexpected request exceptions return generic 500 ProblemDetails with a traceId. Full exceptions are logged internally; restrict access to logs and never commit them.
 - PostgreSQL prevents deleting referenced countries. A concurrent person creation between the application check and deletion can still cause a database exception and a 500 response. Concurrency handling requires additional work.
 - Review dependency security advisories and image updates before deployment. The API uses the official image's non-root user; this does not replace application authentication or database permissions.
-- MediatR remains pinned to 13.0.0. Its license warning is intentionally retained; no placeholder license key is configured. TestApp is primarily intended for personal projects, learning, and portfolio use. The repository's MIT license covers its own code and does not relicense dependencies or automatically grant rights to every template consumer.
-- MediatR 13 offers an RPL-1.5 route and an alternative commercial license, including a Community option for eligible users. Review the [version-specific license](https://github.com/LuckyPennySoftware/MediatR/blob/v13.0.0/LICENSE.md), the [official Community eligibility and registration page](https://mediatr.io/), and the [licensing FAQ](https://luckypennysoftware.com/faq). Personal use, commercial deployment, and redistribution must be evaluated under the applicable terms. Public GitHub availability alone does not satisfy all licensing obligations. Check current Community eligibility when needed; never commit license keys.
+
+Mediator is distributed under the [MIT license](https://github.com/martinothamar/Mediator/blob/v3.0.2/LICENSE). Preserve its copyright and license notices when redistributing it. ApiBase's MIT license covers this repository's own code; dependencies retain their respective licenses.

@@ -21,7 +21,7 @@ namespace Application.Persons.Commands.UpdatePerson
             _unitOfWork = unitOfWork;
         }
 
-        public async Task<Result<PersonResponse>> Handle(UpdatePersonCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result<PersonResponse>> Handle(UpdatePersonCommand request, CancellationToken cancellationToken)
         {
             var person = await _personRepository.GetByIdAsync(request.Id, cancellationToken);
             if (person is null)

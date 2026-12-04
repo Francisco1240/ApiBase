@@ -18,7 +18,7 @@ namespace Application.Persons.Commands.DeletePerson
             _unitOfWork = unitOfWork;
         }
 
-        public async Task<Result> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result> Handle(DeletePersonCommand request, CancellationToken cancellationToken)
         {
             var entity = await _repository.GetByIdAsync(request.Id, cancellationToken);
             if (entity is null)
