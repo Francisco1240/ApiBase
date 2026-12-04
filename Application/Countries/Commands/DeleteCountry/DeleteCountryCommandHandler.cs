@@ -22,7 +22,7 @@ namespace Application.Countries.Commands.DeleteCountry
             _personRepository = personRepository;
         }
 
-        public async Task<Result> Handle(DeleteCountryCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result> Handle(DeleteCountryCommand request, CancellationToken cancellationToken)
         {
             var entity = await _repository.GetByIdAsync(request.Id, cancellationToken);
             if (entity is null)

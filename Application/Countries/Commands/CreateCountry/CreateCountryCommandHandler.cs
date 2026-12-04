@@ -19,7 +19,7 @@ namespace Application.Countries.Commands.CreateCountry
             _repository = respository;
         }
 
-        public async Task<Result<CountryResponse>> Handle(CreateCountryCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result<CountryResponse>> Handle(CreateCountryCommand request, CancellationToken cancellationToken)
         {
             var countryResult = Country.Create(request.Name);
 

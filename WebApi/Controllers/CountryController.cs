@@ -5,7 +5,7 @@ using Domain.Shared;
 using Application.Countries.Commands.DeleteCountry;
 using Application.Countries.Commands.UpdateCountry;
 using WebApi.Contracts.Countries;
-using MediatR;
+using Mediator;
 using Microsoft.AspNetCore.Mvc;
 using WebApi.Abstractions;
 

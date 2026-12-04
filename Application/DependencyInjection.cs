@@ -1,5 +1,6 @@
 ﻿
 using Microsoft.Extensions.DependencyInjection;
+using Mediator;
 
 namespace Application
 {
@@ -7,9 +8,12 @@ namespace Application
     {
         public static IServiceCollection AddApplication(this IServiceCollection services)
         {
-            services.AddMediatR(cfg =>
-                cfg.RegisterServicesFromAssembly(AssemblyReference.Assembly)
-            );
+            services.AddMediator((MediatorOptions options) =>
+            {
+                options.ServiceLifetime = ServiceLifetime.Scoped;
+                options.GenerateTypesAsInternal = true;
+                options.Assemblies = [typeof(AssemblyReference)];
+            });
 
             return services;
         }

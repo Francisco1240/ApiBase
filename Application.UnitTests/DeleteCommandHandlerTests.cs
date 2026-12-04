@@ -135,11 +135,11 @@ public class DeleteCommandHandlerTests
         Task<Result> Execute() => deleteCountry
             ? new DeleteCountryCommandHandler(
                 new TestRepository<Country> { Entity = country }, unitOfWork, new TestPersonRepository())
-                .Handle(new DeleteCountryCommand(country.Id), CancellationToken.None)
+                .Handle(new DeleteCountryCommand(country.Id), CancellationToken.None).AsTask()
             : new DeletePersonCommandHandler(
                 new TestRepository<Person> { Entity = person },
                 unitOfWork)
-                .Handle(new DeletePersonCommand(person.Id), CancellationToken.None);
+                .Handle(new DeletePersonCommand(person.Id), CancellationToken.None).AsTask();
 
         var actual = await Assert.ThrowsAsync<InvalidOperationException>(Execute);
 

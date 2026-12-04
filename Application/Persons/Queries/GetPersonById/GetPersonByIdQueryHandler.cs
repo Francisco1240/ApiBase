@@ -12,7 +12,7 @@ internal sealed class GetPersonByIdQueryHandler : IQueryHandler<GetPersonByIdQue
     public GetPersonByIdQueryHandler(IPersonRepository repository) =>
         _repository = repository;
 
-    public async Task<Result<PersonResponse>> Handle(GetPersonByIdQuery request, CancellationToken cancellationToken)
+    public async ValueTask<Result<PersonResponse>> Handle(GetPersonByIdQuery request, CancellationToken cancellationToken)
     {
         Person? person = await _repository.GetByIdWithCountryAsync(request.Id, cancellationToken);
 

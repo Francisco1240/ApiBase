@@ -16,7 +16,7 @@ namespace Application.Countries.Commands.UpdateCountry
             _unitOfWork = unitOfWork;
         }
 
-        public async Task<Result<CountryResponse>> Handle(UpdateCountryCommand request, CancellationToken cancellationToken)
+        public async ValueTask<Result<CountryResponse>> Handle(UpdateCountryCommand request, CancellationToken cancellationToken)
         {
             var country = await _repository.GetByIdAsync(request.Id, cancellationToken);
             if (country is null)

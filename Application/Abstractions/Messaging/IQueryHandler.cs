@@ -1,6 +1,6 @@
 ﻿
 using Domain.Shared;
-using MediatR;
+using Mediator;
 
 namespace Application.Abstractions.Messaging
 {
