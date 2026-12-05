@@ -22,7 +22,7 @@ namespace WebApi.ExceptionHandling
             CancellationToken cancellationToken)
         {
             _logger.LogError(exception,
-                "An unexpected error occurred. TraceId: {TraceId}",
+                "An unexpected error occurred. RequestId: {RequestId}",
                 httpContext.TraceIdentifier);
 
             httpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;

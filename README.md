@@ -16,6 +16,7 @@ This repository is a development baseline, not a production deployment configura
 - Repository and Unit of Work patterns
 - Result Pattern for expected failures and domain validation
 - ASP.NET Core exception handling and ProblemDetails for unexpected request failures
+- Serilog 4.4.2 and Serilog.AspNetCore 10.0.0 with structured JSON console logs
 - Swagger/OpenAPI and xUnit v3 (`xunit.v3.mtp-v2` 4.0.3) with Microsoft Testing Platform (MTP) 2.5.3
 
 Project dependencies:
@@ -27,6 +28,7 @@ Persistence            -> Domain
 WebApi                 -> Application, Persistence
 Domain.UnitTests       -> Domain
 Application.UnitTests  -> Application
+WebApi.IntegrationTests -> WebApi
 ```
 
 Application uses repository contracts rather than EF Core directly. WebApi composes the application and persistence services. Controllers send commands and queries through Mediator; handlers coordinate domain operations, repositories, and Unit of Work.
@@ -42,7 +44,8 @@ Application/            Commands, queries, handlers, and response DTOs
 Persistence/            DbContext, EF configurations, repositories, and migrations
 WebApi/                 Controllers, request contracts, exception handling, Dockerfile
 Domain.UnitTests/       Country and Person creation/update tests
-Application.UnitTests/  Delete handler tests using test doubles
+Application.UnitTests/  Delete handler and Mediator composition tests using test doubles
+WebApi.IntegrationTests/ In-memory HTTP and logging tests using WebApplicationFactory
 .github/workflows/      Restore, build, and test automation
 docker-compose.yml      Local API and PostgreSQL services
 .env.example            Environment variable template without credentials
@@ -83,7 +86,9 @@ Replace the password placeholder with a new strong local password. Preserve dote
 
 Dotenv quoting and connection-string escaping are separate concerns. Compose inserts the password directly into the connection string; quoting it in `.env` does not escape connection-string delimiters such as semicolons or quotes. For this local configuration, use a long, randomly generated password containing letters and digits. If using passwords with connection-string delimiters in another deployment, construct the connection string with `NpgsqlConnectionStringBuilder` or apply Npgsql's connection-string quoting rules, and store it securely. Never change the actual password by adding connection-string escape characters to `POSTGRES_PASSWORD`.
 
-Compose constructs the API connection string as `Host=db;Port=5432;Database=...;Username=...;Password=...` and supplies it through `ConnectionStrings__Database`. Inside Compose, `db` is the PostgreSQL service hostname. The local database user is created by the official image during first initialization; changing `.env` later does not change an already initialized database user's password.
+Compose constructs the API connection string as `Host=db;Port=5432;Database=...;Username=...;Password=...;GSS Encryption Mode=Disable` and supplies it through `ConnectionStrings__Database`. Inside Compose, `db` is the PostgreSQL service hostname. The local database user is created by the official image during first initialization; changing `.env` later does not change an already initialized database user's password.
+
+Local Compose uses password authentication and does not configure Kerberos. `GSS Encryption Mode=Disable` prevents Npgsql 10's default GSSAPI probe from emitting the native `libgssapi_krb5.so.2` warning in the minimal .NET runtime image, without installing unused Kerberos libraries. This option applies only to the local Compose connection; it does not disable TLS or certificate validation, nor does it enable TLS. Production deployments must configure TLS separately and reconsider this option if they require GSSAPI. See [Npgsql security and encryption](https://www.npgsql.org/doc/security.html).
 
 The official PostgreSQL image creates `POSTGRES_USER` as an administrative superuser during initialization. This is convenient for disposable local development but is not an appropriate production API identity. Use a dedicated runtime account with only the required data permissions in production, and a separate account for reviewed schema migrations.
 
@@ -168,9 +173,9 @@ Unit tests run without Docker, PostgreSQL, or local secrets. Domain tests cover 
 
 Composition tests exercise each of the eight handlers independently through ISender, discover Application handlers dynamically to validate scoped registration and resolution, and verify validation results and exception propagation. A coordinated pending-save test verifies cancellation without fixed delays. The original 38 tests remain, with eleven additional composition tests (49 total). These are unit tests, not HTTP or PostgreSQL integration tests. GitHub Actions runs restore, Release build, and tests on pushes and pull requests using the .NET 10 SDK specified in global.json.
 
-Both test projects are executable xUnit v3 projects using `xunit.v3.mtp-v2` version 4.0.3. The package version is separate from the xUnit v3 product name. global.json selects the native Microsoft Testing Platform runner in .NET 10; VSTest adapters and Microsoft.NET.Test.Sdk are not required.
+All three test projects are executable xUnit v3 projects using `xunit.v3.mtp-v2` version 4.0.3. The package version is separate from the xUnit v3 product name. global.json selects the native Microsoft Testing Platform runner in .NET 10; VSTest adapters and Microsoft.NET.Test.Sdk are not required.
 
-Both projects explicitly reference `Microsoft.Testing.Platform`, `Microsoft.Testing.Platform.MSBuild`, `Microsoft.Testing.Extensions.Telemetry`, and `Microsoft.Testing.Extensions.TrxReport.Abstractions` at 2.5.3. These references replace the legacy 2.5.2 versions otherwise selected by the current xUnit dependency graph, while keeping the MTP 2 runner. They can be removed when an adopted xUnit version requires MTP 2.5.3 or newer, after verifying the resolved versions and tests.
+All three projects explicitly reference `Microsoft.Testing.Platform`, `Microsoft.Testing.Platform.MSBuild`, `Microsoft.Testing.Extensions.Telemetry`, and `Microsoft.Testing.Extensions.TrxReport.Abstractions` at 2.5.3. These references replace the legacy 2.5.2 versions otherwise selected by the current xUnit dependency graph, while keeping the MTP 2 runner. They can be removed when an adopted xUnit version requires MTP 2.5.3 or newer, after verifying the resolved versions and tests.
 
 To match the CI validation locally:
 
@@ -180,7 +185,7 @@ dotnet build TestApp.sln --configuration Release --no-restore
 dotnet test --solution TestApp.sln --configuration Release --no-build
 ```
 
-The expected suite contains 31 Domain cases and 18 Application cases. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+The expected suite contains 31 Domain cases, 18 Application cases, and 9 WebApi integration cases (58 total). WebApi tests exercise real HTTP routing and middleware in memory with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
 
 EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
 
@@ -208,8 +213,36 @@ Changing the Compose project name can select a different volume. Changing the pa
 - Compose is for local development, publishes PostgreSQL on `127.0.0.1:5432`, runs Development, and serves the API over HTTP on `127.0.0.1:8080`. Other local processes can still access these ports.
 - Use managed secrets, appropriate network restrictions, and trusted TLS certificates in production.
 - Automatic migrations run only in Development, but deploying the current Compose file unchanged keeps that environment enabled. Production should apply reviewed migrations through an explicit deployment step. Migration failures prevent startup and are outside the HTTP exception handler.
-- Unexpected request exceptions return generic 500 ProblemDetails with a traceId. Full exceptions are logged internally; restrict access to logs and never commit them.
+- Unexpected request exceptions return generic 500 ProblemDetails with a traceId. Internal logs retain full exceptions, which may contain sensitive messages or source paths. Restrict access and retention, and never commit logs. There is no automatic secret redaction.
 - PostgreSQL prevents deleting referenced countries. A concurrent person creation between the application check and deletion can still cause a database exception and a 500 response. Concurrency handling requires additional work.
 - Review dependency security advisories and image updates before deployment. The API uses the official image's non-root user; this does not replace application authentication or database permissions.
 
 Mediator is distributed under the [MIT license](https://github.com/martinothamar/Mediator/blob/v3.0.2/LICENSE). Preserve its copyright and license notices when redistributing it. ApiBase's MIT license covers this repository's own code; dependencies retain their respective licenses.
+
+## Structured logging
+
+Only WebApi references Serilog directly (Serilog 4.4.2 and Serilog.AspNetCore 10.0.0). ILogger<T> remains the application-facing logging API. Serilog reads the Serilog section in appsettings.json, environment-specific settings, and environment variables such as Serilog__MinimumLevel__Default=Warning. Compact JSON console output provides one event per line for Docker stdout collection. No file sink or external service is configured.
+
+A local bootstrap logger captures startup failures before DI is available. The host owns its final logger; both are disposed at shutdown. They are independent, not chained, and do not replace the static Log.Logger, so concurrent WebApplicationFactory hosts remain isolated. HostAbortedException is rethrown for EF Core design-time tooling instead of being logged as an application failure. Startup failures return a nonzero exit code.
+
+Request Logging wraps UseExceptionHandler, Swagger, HTTPS redirection, authorization, and controllers. The native GetMessageTemplateProperties option supplies the route template as RequestPath, for example api/persons/{id:guid}; unmatched paths use [unmatched]. Concrete route values and query strings are not included in that completion event. It records method, status, elapsed milliseconds, and RequestId. Serilog's default levels classify 5xx responses and unhandled exceptions as Error and other completions as Information.
+
+Microsoft.AspNetCore informational diagnostics are suppressed to reduce duplicate request summaries. GlobalExceptionHandler keeps its existing generic HTTP 500 ProblemDetails response and logs the full exception through ILogger<T>. For exceptions it handles, the completion event contains the status without attaching the exception again. This is not global deduplication: EF Core or another component can independently log the same underlying failure.
+
+Correlation identifiers are distinct:
+
+- RequestId is HttpContext.TraceIdentifier for the local request.
+- TraceId identifies the distributed Activity trace.
+- SpanId identifies the current Activity within that trace.
+
+Compact JSON represents Activity identifiers as @tr and @sp when an Activity exists. No custom correlation header is introduced. The existing ProblemDetails contract is unchanged: the built-in writer uses Activity.Id for traceId, while the JSON fallback uses HttpContext.TraceIdentifier.
+
+Application logs retain their message templates, structured properties, scopes, and exceptions using native Serilog behavior. For example, logger.LogInformation("Person {PersonId} created", personId) retains PersonId without changing a central allowlist. Use constant templates and deliberately selected properties; do not log whole entities, request bodies, authorization headers, credentials, connection strings, or personal data. Review identifiers for privacy before recording them.
+
+There is no custom sanitization or automatic secret redaction. Full exception output can contain messages, inner exceptions, SQL details, and source file paths. The safe-route policy applies to request completion events, not arbitrary framework messages or exceptions. Keep EF Core sensitive-data logging and Npgsql Include Error Detail disabled; lowering log levels or changing provider settings can reveal additional information. Restrict log access, define retention, and review logging configuration before production. Client error responses remain generic even when internal logs contain diagnostic details.
+
+The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 original tests are unchanged (58 tests total).
+
+Testcontainers and OpenTelemetry are not installed. Future PostgreSQL tests can extend the host fixture. Activity correlation is already available for future tracing; when adding exporters, select a single log export path to avoid duplicates and separately review span attributes for sensitive information.
+
+Serilog and Serilog.AspNetCore use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); see the [Serilog license](https://github.com/serilog/serilog/blob/dev/LICENSE) and [ASP.NET Core integration license](https://github.com/serilog/serilog-aspnetcore/blob/dev/LICENSE). Preserve applicable license and notice files when redistributing dependencies. This does not change ApiBase's MIT license.
