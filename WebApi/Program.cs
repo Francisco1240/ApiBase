@@ -1,48 +1,66 @@
 using Application;
 using Microsoft.EntityFrameworkCore;
 using Persistence;
+using Serilog;
 using WebApi.ExceptionHandling;
+using WebApi.Observability;
 
-var builder = WebApplication.CreateBuilder(args);
-
-// Add services to the container.
-builder.Services.AddApplication();
-builder.Services.AddPersistence(builder.Configuration);
-
-builder.Services.AddControllers();
-builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-builder.Services.AddProblemDetails();
-// Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
-
-var app = builder.Build();
-
-if (app.Environment.IsDevelopment())
+// A local bootstrap logger captures failures before DI is available without sharing static state.
+using var bootstrap = LoggingConfiguration.CreateBootstrapLogger();
+try
 {
-    using var scope = app.Services.CreateScope();
-    var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    dbContext.Database.Migrate();
+    var builder = WebApplication.CreateBuilder(args);
+    builder.Services.AddApplicationLogging(builder.Configuration, builder.Environment);
+    builder.Services.AddApplication();
+    builder.Services.AddPersistence(builder.Configuration);
+    builder.Services.AddControllers();
+    builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+    builder.Services.AddProblemDetails();
+    builder.Services.AddEndpointsApiExplorer();
+    builder.Services.AddSwaggerGen();
+
+    await using var app = builder.Build();
+
+    if (app.Environment.IsDevelopment())
+    {
+        using var scope = app.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        dbContext.Database.Migrate();
+    }
+
+    // Wrap exception handling so completion events include the final HTTP status.
+    app.UseApplicationRequestLogging();
+    app.UseExceptionHandler();
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.UseSwagger();
+        app.UseSwaggerUI();
+    }
+
+    // Only Development can opt out; all other environments retain HTTPS redirection.
+    if (!app.Environment.IsDevelopment() ||
+        !app.Configuration.GetValue<bool>("Development:DisableHttpsRedirection"))
+    {
+        app.UseHttpsRedirection();
+    }
+
+    app.UseAuthorization();
+    app.MapControllers();
+    await app.RunAsync();
+    return 0;
 }
-
-// Configure the HTTP request pipeline.
-app.UseExceptionHandler();
-
-if (app.Environment.IsDevelopment())
+catch (HostAbortedException)
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    // EF Core and WebApplicationFactory may intentionally stop host construction.
+    throw;
 }
-
-// Only Development can opt out; all other environments retain HTTPS redirection.
-if (!app.Environment.IsDevelopment() ||
-    !app.Configuration.GetValue<bool>("Development:DisableHttpsRedirection"))
+catch (Exception exception)
 {
-    app.UseHttpsRedirection();
+    bootstrap.ForContext("SourceContext", "WebApi.Startup")
+        .Fatal(exception, "Application startup or execution failed");
+    return 1;
 }
+// The host disposes its logger; the local bootstrap logger is flushed by its using scope.
 
-app.UseAuthorization();
-
-app.MapControllers();
-
-app.Run();
+public partial class Program;

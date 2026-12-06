@@ -25,7 +25,7 @@ services:
       ASPNETCORE_ENVIRONMENT: "Development"
       Development__DisableHttpsRedirection: "true"
       DbProvider: "postgresql"
-      ConnectionStrings__Database: "Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
+      ConnectionStrings__Database: "Host=db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD};GSS Encryption Mode=Disable"
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
