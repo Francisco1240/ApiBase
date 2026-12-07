@@ -1,5 +1,7 @@
 using Application;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Persistence;
 using Serilog;
 using WebApi.ExceptionHandling;
@@ -13,6 +15,11 @@ try
     builder.Services.AddApplicationLogging(builder.Configuration, builder.Environment);
     builder.Services.AddApplication();
     builder.Services.AddPersistence(builder.Configuration);
+    builder.Services.AddHealthChecks()
+        .AddDbContextCheck<ApplicationDbContext>(
+            name: "postgresql",
+            failureStatus: HealthStatus.Unhealthy,
+            tags: ["ready"]);
     builder.Services.AddControllers();
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
     builder.Services.AddProblemDetails();
@@ -47,6 +54,14 @@ try
 
     app.UseAuthorization();
     app.MapControllers();
+    app.MapHealthChecks("/health/live", new HealthCheckOptions
+    {
+        Predicate = _ => false
+    });
+    app.MapHealthChecks("/health/ready", new HealthCheckOptions
+    {
+        Predicate = registration => registration.Tags.Contains("ready")
+    });
     await app.RunAsync();
     return 0;
 }

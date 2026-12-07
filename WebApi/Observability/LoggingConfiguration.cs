@@ -32,6 +32,16 @@ public static class LoggingConfiguration
         app.UseSerilogRequestLogging(options =>
         {
             options.Logger = app.ApplicationServices.GetRequiredService<Serilog.ILogger>();
+            options.GetLevel = (context, _, exception) =>
+            {
+                if (exception is not null || context.Response.StatusCode >= 500)
+                    return LogEventLevel.Error;
+
+                var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
+                return context.Response.StatusCode == StatusCodes.Status200OK &&
+                    route is "/health/live" or "/health/ready"
+                    ? LogEventLevel.Debug : LogEventLevel.Information;
+            };
             options.EnrichDiagnosticContext = (diagnostic, context) =>
                 diagnostic.Set("RequestId", context.TraceIdentifier);
             options.GetMessageTemplateProperties = (context, _, elapsed, statusCode) =>
