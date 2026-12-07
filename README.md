@@ -185,7 +185,7 @@ dotnet build TestApp.sln --configuration Release --no-restore
 dotnet test --solution TestApp.sln --configuration Release --no-build
 ```
 
-The expected suite contains 31 Domain cases, 18 Application cases, and 9 WebApi integration cases (58 total). WebApi tests exercise real HTTP routing and middleware in memory with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+The expected suite contains 31 Domain cases, 18 Application cases, and 16 WebApi integration cases (65 total). WebApi tests exercise real HTTP routing and middleware in memory with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
 
 EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
 
@@ -241,8 +241,36 @@ Application logs retain their message templates, structured properties, scopes, 
 
 There is no custom sanitization or automatic secret redaction. Full exception output can contain messages, inner exceptions, SQL details, and source file paths. The safe-route policy applies to request completion events, not arbitrary framework messages or exceptions. Keep EF Core sensitive-data logging and Npgsql Include Error Detail disabled; lowering log levels or changing provider settings can reveal additional information. Restrict log access, define retention, and review logging configuration before production. Client error responses remain generic even when internal logs contain diagnostic details.
 
-The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 original tests are unchanged (58 tests total).
+The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 Domain/Application tests and nine logging integration tests are retained; seven health-check tests bring the suite to 65 tests.
 
 Testcontainers and OpenTelemetry are not installed. Future PostgreSQL tests can extend the host fixture. Activity correlation is already available for future tracing; when adding exporters, select a single log export path to avoid duplicates and separately review span attributes for sensitive information.
 
 Serilog and Serilog.AspNetCore use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); see the [Serilog license](https://github.com/serilog/serilog/blob/dev/LICENSE) and [ASP.NET Core integration license](https://github.com/serilog/serilog-aspnetcore/blob/dev/LICENSE). Preserve applicable license and notice files when redistributing dependencies. This does not change ApiBase's MIT license.
+
+## Health checks
+
+Health checks use ASP.NET Core's native middleware and text responses. WebApi references Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore 10.0.15, an official Microsoft package under the [MIT license](https://www.nuget.org/packages/Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore/10.0.15). No custom production health-check class, controller, publisher, or UI is required.
+
+| Endpoint | Check | Response |
+| --- | --- | --- |
+| /health/live | HTTP process availability; no database check | 200 Healthy |
+| /health/ready | ApplicationDbContext.Database.CanConnectAsync through AddDbContextCheck | 200 Healthy or 503 Unhealthy |
+
+Readiness reuses the application's Npgsql configuration. It checks connectivity, not schema compatibility, write permissions, or business operations, and does not apply migrations or modify data. Native responses do not expose exception messages or connection details. Unhealthy checks may produce internal framework diagnostics in addition to the HTTP completion event.
+
+Development migrations still run before the HTTP server starts: neither endpoint is available during migration, and migration failure still terminates startup. HTTPS redirection is unchanged. Local Compose explicitly permits HTTP in Development; production probes must use the appropriate HTTPS endpoint or trusted reverse-proxy configuration. Restrict operational endpoints at the deployment/network boundary when appropriate.
+
+With the existing local Compose environment running, probe from the host:
+
+```powershell
+Invoke-WebRequest http://localhost:8080/health/live
+Invoke-WebRequest http://localhost:8080/health/ready
+```
+
+Compose retains pg_isready and service_healthy for PostgreSQL. The API has no container-level healthcheck; Compose reporting its process as running does not guarantee HTTP readiness. These endpoints do not automatically restart containers or remove traffic; that requires deployment-level probe configuration. No curl package or additional probe executable is installed in the API image.
+
+Successful health-check completion events use Debug and are filtered by the default Information level. Unhealthy 503 responses retain Error, request duration, RequestId, TraceId, and SpanId. The policy matches the selected endpoint route; unrelated /health paths retain normal request logging.
+
+The checked-in PostgreSQL configuration does not override Npgsql timeouts. The defaults are connection Timeout=15 seconds, Command Timeout=30 seconds, and Cancellation Timeout=2000 milliseconds. The Compose pg_isready timeout of 5 seconds is a separate container probe setting. No retries or custom timeout mechanism were added; there is no separate health-check deadline or guaranteed end-to-end HTTP latency limit. Configure monitoring time budgets with these provider limits in mind. See [Npgsql connection parameters](https://www.npgsql.org/doc/connection-string-parameters.html).
+
+Seven in-memory tests verify native liveness responses, independence from the database, healthy readiness, unavailable readiness, exception-to-503 behavior without client details, successful-probe logging/filtering, and correlated Error completions. The test fixture replaces only the postgresql health-check factory while retaining the production registration and tags; it never contacts PostgreSQL. Real database outage/recovery and container validation require a separate authorized Docker run.

@@ -6,13 +6,17 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Persistence;
 using Serilog.Core;
 
 namespace WebApi.IntegrationTests;
 
-public sealed class ApiFactory(string minimumLevel = "Information") : WebApplicationFactory<Program>
+public sealed class ApiFactory(string minimumLevel = "Information",
+    Func<HealthCheckResult>? databaseHealth = null) : WebApplicationFactory<Program>
 {
+    private int _databaseHealthCalls;
+    public int DatabaseHealthCalls => Volatile.Read(ref _databaseHealthCalls);
     public CaptureSink Sink { get; } = new();
     public static readonly Guid FailureId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     public const string SensitiveMessage = "password=synthetic-secret /private/customer/file.sql";
@@ -33,6 +37,16 @@ public sealed class ApiFactory(string minimumLevel = "Information") : WebApplica
             }));
         builder.ConfigureTestServices(services =>
         {
+            // Replace only the database probe; keep production registration and endpoint selection.
+            services.PostConfigure<HealthCheckServiceOptions>(options =>
+            {
+                var registration = options.Registrations.Single(check => check.Name == "postgresql");
+                registration.Factory = _ => new DatabaseHealthDouble(() =>
+                {
+                    Interlocked.Increment(ref _databaseHealthCalls);
+                    return databaseHealth?.Invoke() ?? HealthCheckResult.Healthy();
+                });
+            });
             services.RemoveAll<ApplicationDbContext>();
             services.RemoveAll<IRepository<Country>>();
             services.RemoveAll<IRepository<Person>>();
@@ -57,6 +71,12 @@ public sealed class ApiFactory(string minimumLevel = "Information") : WebApplica
     {
         public System.Collections.Concurrent.ConcurrentDictionary<Guid, Country> Countries { get; } = new();
         public System.Collections.Concurrent.ConcurrentDictionary<Guid, Person> Persons { get; } = new();
+    }
+
+    private sealed class DatabaseHealthDouble(Func<HealthCheckResult> check) : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
+            CancellationToken cancellationToken = default) => Task.FromResult(check());
     }
 
     private sealed class Countries(TestData data) : IRepository<Country>
