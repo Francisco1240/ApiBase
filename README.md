@@ -185,7 +185,7 @@ dotnet build TestApp.sln --configuration Release --no-restore
 dotnet test --solution TestApp.sln --configuration Release --no-build
 ```
 
-The suite contains 31 Domain cases, 18 Application cases, 16 in-memory WebApi cases, and 8 real PostgreSQL cases (73 total). The 65 existing tests remain Docker-free. The 16 in-memory WebApi cases exercise real HTTP routing and middleware with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+The suite contains 31 Domain cases, 18 Application cases, 18 in-memory WebApi cases, and 9 real PostgreSQL cases (76 total). All 73 previous tests are retained; the Docker-free subset now contains 67 tests. The in-memory WebApi cases exercise real HTTP routing and middleware with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
 
 EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
 
@@ -243,7 +243,7 @@ There is no custom sanitization or automatic secret redaction. Full exception ou
 
 The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 Domain/Application tests and nine logging integration tests are retained; seven health-check tests bring the Docker-free suite to 65 tests; eight PostgreSQL tests are additional.
 
-Testcontainers is used only by the PostgreSQL tests described below. OpenTelemetry is not installed. Activity correlation is already available for future tracing; when adding exporters, select a single log export path to avoid duplicates and separately review span attributes for sensitive information.
+Testcontainers is used only by the PostgreSQL tests described below. OpenTelemetry collects traces and metrics as described below. Serilog remains the only logging provider; no OpenTelemetry log exporter or Serilog OTLP sink is registered.
 
 Serilog and Serilog.AspNetCore use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); see the [Serilog license](https://github.com/serilog/serilog/blob/dev/LICENSE) and [ASP.NET Core integration license](https://github.com/serilog/serilog-aspnetcore/blob/dev/LICENSE). Preserve applicable license and notice files when redistributing dependencies. This does not change ApiBase's MIT license.
 
@@ -287,15 +287,15 @@ HTTPS redirection remains enabled in Production. Test clients use https://localh
 
 Data-mutating tests reset only Person and Country before each test using the fixture-owned connection, preserving migration history. Tests in this collection run sequentially; they do not rely on execution order. The outage test pauses PostgreSQL and unpauses it in a finally block with an independent recovery deadline, preserving the dynamic port. It polls readiness rather than assuming a fixed sleep and verifies that the API host and connection string remain unchanged. At completion the fixture disposes the host and container. Testcontainers' default Resource Reaper (Ryuk) remains enabled for resource cleanup after interruptions. No reusable resources, named development volumes, or prune commands are used. Downloaded images may remain cached.
 
-The eight new tests cover migrations/tables, eager country loading without tracking and UTC materialization, the physical foreign-key delete restriction, Country CRUD, Person CRUD with country changes and timestamp precision, rejected updates preserving persisted state, HTTP 409 for referenced countries, and readiness recovery without restarting the host. They complement domain and mock-based tests rather than repeating every validation combination.
+The eight new tests cover migrations/tables, eager country loading without tracking and UTC materialization, the physical foreign-key delete restriction, Country CRUD, Person CRUD with country changes and timestamp precision, rejected updates preserving persisted state, HTTP 409 for referenced countries, and readiness recovery without restarting the host. They complement domain and mock-based tests rather than repeating every validation combination. A ninth PostgreSQL test verifies that a real query emits an Npgsql client span within the incoming HTTP trace.
 
-Run only the 65 existing tests without Docker:
+Run the 67 Docker-free tests:
 
 ```sh
 dotnet test --solution TestApp.sln --configuration Release --no-build --filter-not-trait "Category=PostgreSql"
 ```
 
-Discover the eight PostgreSQL tests without starting Docker:
+Discover the nine PostgreSQL tests without starting Docker:
 
 ```sh
 dotnet test --project WebApi.IntegrationTests/WebApi.IntegrationTests.csproj --configuration Release --no-build --list-tests --filter-trait "Category=PostgreSql"
@@ -310,3 +310,31 @@ dotnet test --project WebApi.IntegrationTests/WebApi.IntegrationTests.csproj --c
 These are native xUnit MTP filters, not VSTest --filter expressions. A full unfiltered solution run includes the container tests and therefore requires Docker. Missing Docker or image-download failures are infrastructure failures, not silently skipped tests. The first execution downloads PostgreSQL and Ryuk. Preserve their license notices when redistributing images or dependencies.
 
 Visual Studio Test Explorer can group/filter by the Category=PostgreSql trait; running those tests requires access to Docker. The existing GitHub Actions ubuntu-latest job already runs the full unfiltered suite, so it will include these tests without adding a PostgreSQL service or editing CI. Container execution and Visual Studio behavior still need validation on the target environment; passing the Docker-free suite alone does not validate the new PostgreSQL tests.
+
+## OpenTelemetry traces and metrics
+
+WebApi references OpenTelemetry.Extensions.Hosting, OpenTelemetry.Instrumentation.AspNetCore, OpenTelemetry.Instrumentation.Http, and OpenTelemetry.Exporter.OpenTelemetryProtocol at version 1.21.0. Registration is centralized in WebApi/Observability/TelemetryConfiguration.cs. There are no telemetry dependencies or manual spans in Domain, Application, or Persistence.
+
+ASP.NET Core requests and outgoing HttpClient calls are instrumented automatically. PostgreSQL tracing subscribes directly to Npgsql's existing ActivitySource named Npgsql; Npgsql.OpenTelemetry and EF Core instrumentation are not needed. Metrics subscribe to the native Microsoft.AspNetCore.Hosting, Microsoft.AspNetCore.Server.Kestrel, and System.Runtime meters. No runtime instrumentation package, metrics endpoint, external service, or additional container is required.
+
+The service name defaults to ApiBase and can be overridden with OTEL_SERVICE_NAME. The resource includes the application assembly version and deployment.environment.name from the hosting environment. Serilog's TraceId and SpanId come from the same Activity as the HTTP span; RequestId remains ASP.NET Core's local request identifier. Existing ProblemDetails responses and exception logging are unchanged. OpenTelemetry logging is deliberately not registered, and traces/metrics are not printed to the JSON log stream.
+
+OTLP export is disabled by default with OpenTelemetry:OtlpEnabled=false. The API runs normally without an observability backend and does not create OTLP exporters in this mode. To opt in through environment variables, supply:
+
+```text
+OpenTelemetry__OtlpEnabled=true
+OTEL_SERVICE_NAME=ApiBase
+OTEL_EXPORTER_OTLP_ENDPOINT=https://your-telemetry-endpoint.example:4318
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+OTEL_EXPORTER_OTLP_TIMEOUT=5000
+```
+
+The endpoint is illustrative; this repository does not deploy an OTLP receiver. Set a real absolute HTTP(S) base endpoint before enabling export. Standard exporter defaults apply unless overridden, including grpc as the default protocol; use http/protobuf for an OTLP HTTP receiver. The SDK handles signal-specific request paths. This setup uses separate trace and metric AddOtlpExporter registrations, not UseOtlpExporter for all signals. Use the common OTEL_EXPORTER_OTLP_* variables; signal-specific overrides supported by other registration modes are not part of this configuration. Authentication headers, if required, belong in OTEL_EXPORTER_OTLP_HEADERS supplied through an external secret mechanism, never committed configuration. Compose is unchanged and does not automatically forward these variables from the host or .env to the API container.
+
+An invalid or missing endpoint is rejected when export is explicitly enabled. Backend reachability is not a startup or readiness requirement: exporter failures can lose telemetry, but must not be interpreted as database or API health. SDK batch export and host-owned disposal are retained; there are no custom queues or retry policies. Export and shutdown are bounded by SDK timeouts. Sampling uses the SDK's parent-based default: logs may contain trace identifiers for spans that were not sampled or exported.
+
+Privacy: the safe-route policy in Serilog applies to request completion logs, not all telemetry. HTTP spans can contain URL attributes. Npgsql 10.0.4 includes db.query.text and exception events, which can expose SQL literals, internal database details, and exception messages. Disabling EF Core sensitive-data logging does not remove those span attributes. Do not put secrets in URLs or literal SQL; keep commands parameterized and review destination access/retention before enabling export. No bodies, authorization headers, SQL parameter values, or custom business attributes are explicitly added by this integration. There is no custom redaction layer or guarantee that automatic telemetry contains no sensitive data. Health probes remain instrumented; this minimal setup does not suppress their child database spans.
+
+Two Docker-free tests capture SDK output in memory: one checks HTTP trace propagation and correlation with Serilog, and one collects native HTTP and runtime metrics using an explicit flush instead of sleeps. A PostgreSQL test reuses the existing isolated Testcontainers fixture to check the Npgsql parent/child relationship. Test factories explicitly disable OTLP, and assertions use unique trace IDs because activity listeners can observe concurrent hosts in the same process. These tests do not validate an OTLP receiver, outgoing network calls, or Kestrel-specific metrics (TestServer is used). No simulated server or OTLP receiver is included.
+
+OpenTelemetry uses the [Apache License 2.0](https://github.com/open-telemetry/opentelemetry-dotnet/blob/main/LICENSE.TXT). Preserve applicable license and notice files when redistributing dependencies; ApiBase remains MIT licensed.

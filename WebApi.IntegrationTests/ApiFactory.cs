@@ -25,6 +25,7 @@ public sealed class ApiFactory(string minimumLevel = "Information",
     {
         // Production skips startup migrations. Repositories below never use a database provider.
         builder.UseEnvironment("Production");
+        builder.UseSetting("OpenTelemetry:OtlpEnabled", "false");
         // Host settings are visible before Program registers persistence services.
         builder.UseSetting("DbProvider", "postgresql");
         builder.UseSetting("ConnectionStrings:Database", "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Password=unused");
@@ -32,6 +33,7 @@ public sealed class ApiFactory(string minimumLevel = "Information",
             new Dictionary<string, string?>
             {
                 ["DbProvider"] = "postgresql",
+                ["OpenTelemetry:OtlpEnabled"] = "false",
                 ["ConnectionStrings:Database"] = "Host=127.0.0.1;Port=1;Database=unused;Username=unused;Password=unused",
                 ["Serilog:MinimumLevel:Default"] = minimumLevel
             }));
