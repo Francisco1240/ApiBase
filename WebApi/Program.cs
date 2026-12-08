@@ -13,6 +13,7 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
     builder.Services.AddApplicationLogging(builder.Configuration, builder.Environment);
+    builder.Services.AddApplicationTelemetry(builder.Configuration, builder.Environment);
     builder.Services.AddApplication();
     builder.Services.AddPersistence(builder.Configuration);
     builder.Services.AddHealthChecks()
