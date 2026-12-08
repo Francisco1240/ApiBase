@@ -45,7 +45,7 @@ Persistence/            DbContext, EF configurations, repositories, and migratio
 WebApi/                 Controllers, request contracts, exception handling, Dockerfile
 Domain.UnitTests/       Country and Person creation/update tests
 Application.UnitTests/  Delete handler and Mediator composition tests using test doubles
-WebApi.IntegrationTests/ In-memory HTTP and logging tests using WebApplicationFactory
+WebApi.IntegrationTests/ In-memory HTTP tests and isolated PostgreSQL integration tests
 .github/workflows/      Restore, build, and test automation
 docker-compose.yml      Local API and PostgreSQL services
 .env.example            Environment variable template without credentials
@@ -166,7 +166,7 @@ Validation failures return 400 with specific error codes. Missing entities or a 
 ```sh
 dotnet restore TestApp.sln
 dotnet build TestApp.sln
-dotnet test --solution TestApp.sln
+dotnet test --solution TestApp.sln --filter-not-trait "Category=PostgreSql"
 ```
 
 Unit tests run without Docker, PostgreSQL, or local secrets. Domain tests cover creation, normalization, validation, and state preservation during updates. Application tests cover deletion success, missing entities, related-person conflicts, cancellation-token forwarding, and propagation of persistence exceptions.
@@ -177,7 +177,7 @@ All three test projects are executable xUnit v3 projects using `xunit.v3.mtp-v2`
 
 All three projects explicitly reference `Microsoft.Testing.Platform`, `Microsoft.Testing.Platform.MSBuild`, `Microsoft.Testing.Extensions.Telemetry`, and `Microsoft.Testing.Extensions.TrxReport.Abstractions` at 2.5.3. These references replace the legacy 2.5.2 versions otherwise selected by the current xUnit dependency graph, while keeping the MTP 2 runner. They can be removed when an adopted xUnit version requires MTP 2.5.3 or newer, after verifying the resolved versions and tests.
 
-To match the CI validation locally:
+To match the full CI validation locally, Docker must be available (the command includes PostgreSQL tests):
 
 ```sh
 dotnet restore TestApp.sln
@@ -185,7 +185,7 @@ dotnet build TestApp.sln --configuration Release --no-restore
 dotnet test --solution TestApp.sln --configuration Release --no-build
 ```
 
-The expected suite contains 31 Domain cases, 18 Application cases, and 16 WebApi integration cases (65 total). WebApi tests exercise real HTTP routing and middleware in memory with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
+The suite contains 31 Domain cases, 18 Application cases, 16 in-memory WebApi cases, and 8 real PostgreSQL cases (73 total). The 65 existing tests remain Docker-free. The 16 in-memory WebApi cases exercise real HTTP routing and middleware with repository and Unit of Work doubles. They use Production to skip startup migrations, supply dummy configuration, and remove the DbContext service; no PostgreSQL or secrets are required. Each host owns a CaptureSink and logger, so concurrent hosts do not share the static Serilog logger. These tests do not validate the database provider or network deployment. Use a current Visual Studio 2026 Test Explorer with MTP support for IDE execution. MTP uses its own filtering and reporting options; do not assume VSTest-specific arguments are interchangeable.
 
 EF Core tooling is pinned to 10.0.15 in `.config/dotnet-tools.json`. Restore the local tool with `dotnet tool restore`. The repository already includes the PostgreSQL `InitialCreate` migration; do not generate it again to run the project. In Development, WebApi applies the existing migrations through `Database.Migrate()` on startup.
 
@@ -241,9 +241,9 @@ Application logs retain their message templates, structured properties, scopes, 
 
 There is no custom sanitization or automatic secret redaction. Full exception output can contain messages, inner exceptions, SQL details, and source file paths. The safe-route policy applies to request completion events, not arbitrary framework messages or exceptions. Keep EF Core sensitive-data logging and Npgsql Include Error Detail disabled; lowering log levels or changing provider settings can reveal additional information. Restrict log access, define retention, and review logging configuration before production. Client error responses remain generic even when internal logs contain diagnostic details.
 
-The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 Domain/Application tests and nine logging integration tests are retained; seven health-check tests bring the suite to 65 tests.
+The nine in-memory integration tests cover HTTP completion events, safe routes, generic ProblemDetails and its fallback, exception correlation, expected 4xx responses, filtering, concurrent-host isolation, custom structured properties, and scope lifetime. They use repository doubles and do not validate PostgreSQL diagnostics or Docker. The 49 Domain/Application tests and nine logging integration tests are retained; seven health-check tests bring the Docker-free suite to 65 tests; eight PostgreSQL tests are additional.
 
-Testcontainers and OpenTelemetry are not installed. Future PostgreSQL tests can extend the host fixture. Activity correlation is already available for future tracing; when adding exporters, select a single log export path to avoid duplicates and separately review span attributes for sensitive information.
+Testcontainers is used only by the PostgreSQL tests described below. OpenTelemetry is not installed. Activity correlation is already available for future tracing; when adding exporters, select a single log export path to avoid duplicates and separately review span attributes for sensitive information.
 
 Serilog and Serilog.AspNetCore use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0); see the [Serilog license](https://github.com/serilog/serilog/blob/dev/LICENSE) and [ASP.NET Core integration license](https://github.com/serilog/serilog-aspnetcore/blob/dev/LICENSE). Preserve applicable license and notice files when redistributing dependencies. This does not change ApiBase's MIT license.
 
@@ -274,3 +274,39 @@ Successful health-check completion events use Debug and are filtered by the defa
 The checked-in PostgreSQL configuration does not override Npgsql timeouts. The defaults are connection Timeout=15 seconds, Command Timeout=30 seconds, and Cancellation Timeout=2000 milliseconds. The Compose pg_isready timeout of 5 seconds is a separate container probe setting. No retries or custom timeout mechanism were added; there is no separate health-check deadline or guaranteed end-to-end HTTP latency limit. Configure monitoring time budgets with these provider limits in mind. See [Npgsql connection parameters](https://www.npgsql.org/doc/connection-string-parameters.html).
 
 Seven in-memory tests verify native liveness responses, independence from the database, healthy readiness, unavailable readiness, exception-to-503 behavior without client details, successful-probe logging/filtering, and correlated Error completions. The test fixture replaces only the postgresql health-check factory while retaining the production registration and tags; it never contacts PostgreSQL. Real database outage/recovery and container validation require a separate authorized Docker run.
+
+## PostgreSQL integration tests
+
+WebApi.IntegrationTests references Testcontainers.PostgreSql 4.17.0 ([MIT license](https://www.nuget.org/packages/Testcontainers.PostgreSql/4.17.0)) and uses the explicit postgres:18.7 image. The existing xUnit v3 and MTP versions are unchanged. No Testcontainers xUnit adapter, Respawn, new production dependency, or Compose environment is required.
+
+The PostgreSql collection owns one temporary container with an automatically assigned host port, a unique database name, and a randomly generated password. It does not read .env or User Secrets, use fixed development ports, mount development data, or accept an externally supplied database connection. Only the connection returned by that container is used for migrations and cleanup. The test host is also checked to ensure it resolved exactly that connection before tests can issue requests. Never change these tests to accept a development connection.
+
+The fixture starts PostgreSQL before building its WebApplicationFactory. It applies the existing migrations with MigrateAsync against the owned database, never EnsureCreated. The host uses Production, so Program does not run startup migrations. Configuration is provided early through host settings and an in-memory provider; production repositories, Unit of Work, Mediator, EF Core, and health checks are retained. GSS encryption is disabled only in the test connection because this temporary environment does not configure Kerberos.
+
+HTTPS redirection remains enabled in Production. Test clients use https://localhost with redirects disabled: TestServer handles requests in memory, so no real TLS certificate or network listener is required. This validates the HTTP pipeline but not TLS termination, the WebApi Docker image, or Compose networking. Swagger is not enabled in this Production host; its Development-only behavior is unchanged.
+
+Data-mutating tests reset only Person and Country before each test using the fixture-owned connection, preserving migration history. Tests in this collection run sequentially; they do not rely on execution order. The outage test pauses PostgreSQL and unpauses it in a finally block with an independent recovery deadline, preserving the dynamic port. It polls readiness rather than assuming a fixed sleep and verifies that the API host and connection string remain unchanged. At completion the fixture disposes the host and container. Testcontainers' default Resource Reaper (Ryuk) remains enabled for resource cleanup after interruptions. No reusable resources, named development volumes, or prune commands are used. Downloaded images may remain cached.
+
+The eight new tests cover migrations/tables, eager country loading without tracking and UTC materialization, the physical foreign-key delete restriction, Country CRUD, Person CRUD with country changes and timestamp precision, rejected updates preserving persisted state, HTTP 409 for referenced countries, and readiness recovery without restarting the host. They complement domain and mock-based tests rather than repeating every validation combination.
+
+Run only the 65 existing tests without Docker:
+
+```sh
+dotnet test --solution TestApp.sln --configuration Release --no-build --filter-not-trait "Category=PostgreSql"
+```
+
+Discover the eight PostgreSQL tests without starting Docker:
+
+```sh
+dotnet test --project WebApi.IntegrationTests/WebApi.IntegrationTests.csproj --configuration Release --no-build --list-tests --filter-trait "Category=PostgreSql"
+```
+
+After starting Docker Desktop with Linux containers (or a compatible Docker Engine), run only the PostgreSQL tests:
+
+```sh
+dotnet test --project WebApi.IntegrationTests/WebApi.IntegrationTests.csproj --configuration Release --no-build --filter-trait "Category=PostgreSql"
+```
+
+These are native xUnit MTP filters, not VSTest --filter expressions. A full unfiltered solution run includes the container tests and therefore requires Docker. Missing Docker or image-download failures are infrastructure failures, not silently skipped tests. The first execution downloads PostgreSQL and Ryuk. Preserve their license notices when redistributing images or dependencies.
+
+Visual Studio Test Explorer can group/filter by the Category=PostgreSql trait; running those tests requires access to Docker. The existing GitHub Actions ubuntu-latest job already runs the full unfiltered suite, so it will include these tests without adding a PostgreSQL service or editing CI. Container execution and Visual Studio behavior still need validation on the target environment; passing the Docker-free suite alone does not validate the new PostgreSQL tests.
